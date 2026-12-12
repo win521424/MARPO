@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "marpo"
-version = "0.1.0"
+version = "0.1.1"
 description = "Margin-Aware Relative Policy Optimization for finite-candidate reasoning"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"

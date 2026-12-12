@@ -135,6 +135,7 @@ The default recipe targets one node with eight A100 GPUs. It fine-tunes all para
 | AdamW learning rate | 1e-6 |
 | KL loss / entropy coefficient | 0.02 / 0.01 |
 | Prompt / response token limits | 1,024 / 1,024 |
+| MACL statistics | Raw margins of valid responses |
 | MACL refresh / eligibility | Every 100 updates / $d \ge 0.1$ |
 | $\tau_\mu$, $\tau_\sigma$, $\lambda_\sigma$ | 1.0, 1.0, 0.5 |
 | Fraction of batch reserved for frontier examples | 0.5 |
@@ -176,17 +177,34 @@ $$
 
 The pre-update actor teacher-forces each candidate under the same prefix, with gradients disabled. Appendix B.2 specifies $r_i=1.1m_i$ for any valid candidate and $r_i=-50$ for a missing, empty or out-of-set answer. Use `marpo.valid_scale=1.0` for the unscaled Eq. (9) margin. Neither recipe clips rewards or divides advantages by a standard deviation.
 
-The original [verl RLOO estimator](verl/trainer/ppo/core_algos.py) implements Eq. (11),
+We apply the [verl RLOO estimator](verl/trainer/ppo/core_algos.py) in Eq. (11) to the **training rewards** $r_i$, including invalid responses. Each response is compared with the other $G-1$ responses for the same prompt.
 
 $$
 A_i = r_i - \frac{1}{G-1} \sum_{j \ne i} r_j .
 $$
 
-The clipped policy loss, reference KL and entropy regularization operate on the sampled responses. Candidate scoring uses separate batches and scales with the number and token lengths of the candidates. `marpo.scoring_batch_size` bounds the number of candidate pairs sent per call. Reduce `actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu` to lower per-device scoring memory.
+Both recipes use the same [actor update](verl/workers/actor/dp_actor.py). In maximization form, the implementation of Eq. (16) includes the entropy bonus specified in Appendix B.4.
+
+$$
+\mathcal J = \mathcal J_{\mathrm{clip}} - 0.02\,D_{\mathrm{KL}}(\pi_\theta \Vert \pi_{\mathrm{ref}}) + 0.01\,\mathcal H(\pi_\theta).
+$$
+
+The [verl policy loss](verl/trainer/ppo/core_algos.py) uses a ratio clip of 0.2 and dual clipping at 3.0 for negative advantages. KL and entropy apply to sampled response tokens. They do not enter the RLOO rewards or the curriculum statistics.
+
+Candidate scoring uses separate batches and scales with the number and token lengths of the candidates. `marpo.scoring_batch_size` bounds the number of candidate pairs sent per call. Reduce `actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu` to lower per-device scoring memory.
 
 ### Margin-aware curriculum learning (MACL)
 
-[The sampler](marpo/curriculum.py) stores the latest group mean $\mu$ and population standard deviation $\sigma$ of the training rewards for each observed example. At each refresh it computes the median absolute mean $a_\mu$ and median dispersion $a_\sigma$ over those examples. Eqs. (12–15) assign priority
+[The sampler](marpo/curriculum.py) uses **raw margins** $m_i$ for Eq. (12). Let $V$ be the rollouts whose parsed label belongs to the candidate set. This includes incorrect in-set predictions and zero margins. For each nonempty $V$, the sampler caches
+
+$$
+\mu = \frac{1}{|V|}\sum_{i\in V}m_i, \qquad
+\sigma = \sqrt{\frac{1}{|V|}\sum_{i\in V}(m_i-\mu)^2}.
+$$
+
+For example, seven valid margins of $+1$ and one invalid response give $\mu=1$ and $\sigma=0$. RLOO still sees seven rewards of $1.1$ and one of $-50$. If the whole group is invalid, the sampler keeps any previous estimate. An example with no estimate remains available through the random shuffle.
+
+At each refresh, the sampler computes the median absolute mean $a_\mu$ and median dispersion $a_\sigma$ across cached examples. Eqs. (13–15) assign priority
 
 $$
 d = \exp\left(-\frac{|\mu|}{\tau_\mu a_\mu+\epsilon}\right),
@@ -194,11 +212,15 @@ d = \exp\left(-\frac{|\mu|}{\tau_\mu a_\mu+\epsilon}\right),
 w=d\left(1+\lambda_\sigma\frac{\sigma}{\sigma+\tau_\sigma a_\sigma+\epsilon}\right).
 $$
 
-1. Start with the same seeded shuffle as the ablation. Until the first refresh, both recipes see the same examples.
-2. Rank eligible examples by decreasing $w$ within each source and gold class. Consume the rankings without replacement between refreshes.
-3. Use the first half of each shuffled batch to set class quotas. Fill those slots from the rankings, then fill any shortfall from the same class. Retain the other half, avoid within-batch duplicates and shuffle the result.
+**Batch construction and refresh.** The class-wise selection in Eq. (17) supplies the frontier portion of the batch.
+
+1. Draw a shuffled batch. Before the first refresh, the full method and the ablation use the same seeded order.
+2. With the default settings, keep 16 of 32 examples. The other 16 slots set the source and gold-class quotas. Draw from each ranked queue without replacement between refreshes. Fill shortfalls from the unused original examples of the same class, avoid duplicates, and shuffle.
+3. After each policy update, write the latest statistics for this batch to the cache. Every 100 steps, rebuild the queues once using examples with $d \ge 0.1$, sorted by decreasing $w$ within each source and class. The new priorities apply to subsequent batches.
 
 MACL changes subsequent sampling only. Keep `data.dataloader_num_workers=0` so prefetching cannot bypass a refresh. The [trainer](verl/trainer/ppo/ray_trainer.py) updates the sampler before checkpointing. Its `data.pt` contains the statistics, remaining rankings, shuffle order, cursor and random generator states.
+
+**Resuming v0.1.0 runs.** The original release cached scaled training rewards including format penalties. Pass `data.sampler.statistics_source=training_reward` when resuming or evaluating those MACL checkpoints. To switch to the default `raw_margin`, start a fresh run with a new `trainer.experiment_name`. The sampler rejects mismatched checkpoints to keep the two statistics separate.
 
 ## Evaluation
 

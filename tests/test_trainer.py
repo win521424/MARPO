@@ -52,14 +52,15 @@ class LocalWorker:
             self.actor = DataParallelPPOActor(cfg, model, optimizer)
             self.ref = DataParallelPPOActor(cfg, deepcopy(model))
         self.updates = 0
+        self.completions = ["First. Classification result: a", "Second. Classification result: b"]
+        self.latest_stats = {}
 
     def load_checkpoint(self, path):
         assert path is None
 
     def generate_sequences(self, data):
-        texts = ["First. Classification result: a", "Second. Classification result: b"]
         pairs = [
-            (prompt, torch.tensor(self.tokenizer.encode(texts[i % 2])))
+            (prompt, torch.tensor(self.tokenizer.encode(self.completions[i % 2])))
             for i, prompt in enumerate(data.batch["input_ids"])
         ]
         result = candidate_batch(pairs, 0)
@@ -81,19 +82,26 @@ class LocalWorker:
         return DataProto.from_dict({"ref_log_prob": logp})
 
     def update_actor(self, data):
-        for uid in np.unique(data.non_tensor_batch["uid"]):
-            indices = np.where(data.non_tensor_batch["uid"] == uid)[0]
+        meta = data.non_tensor_batch
+        for uid in np.unique(meta["uid"]):
+            indices = np.where(meta["uid"] == uid)[0]
             r = data.batch["token_level_scores"][indices].sum(-1)
             adv = data.batch["advantages"][indices, 0]
+            valid = meta["valid"][indices].astype(bool)
+            margins = meta["margin"][indices]
+            expected = torch.tensor(np.where(valid, 1.1 * margins, -50.0), dtype=r.dtype)
+            torch.testing.assert_close(r, expected)
             torch.testing.assert_close(adv, r - r.flip(0))
+            row = meta["extra_info"][indices[0]]["index"]
+            self.latest_stats[row] = (margins[valid].mean(), margins[valid].std())
         metrics = self.actor.update_policy(data)
         assert np.isfinite(metrics["actor/grad_norm"]).all()
         self.updates += 1
         return DataProto(meta_info={"metrics": metrics})
 
 
-@pytest.mark.parametrize("variant", [0, 1])
-def test_cpu_optimization(recipes, tokenizer, variant, tmp_path):
+@pytest.mark.parametrize("variant,invalid_second", [(0, False), (1, False), (0, True)])
+def test_cpu_optimization(recipes, tokenizer, variant, invalid_second, tmp_path):
     config = deepcopy(recipes[variant])
     validate_config(config, use_reference_policy=True, use_critic=False)
     torch.manual_seed(7)
@@ -120,6 +128,8 @@ def test_cpu_optimization(recipes, tokenizer, variant, tmp_path):
         dataset.append(row)
     sampler = create_rl_sampler(config.data, dataset)
     worker = LocalWorker(omega_conf_to_dataclass(config.actor_rollout_ref.actor), tokenizer)
+    if invalid_second:
+        worker.completions[1] = "Second. Classification result: x"
     initial = worker.actor.actor_module.lm_head.weight.detach().clone()
     trainer = RayPPOTrainer(
         config=config,
@@ -137,7 +147,9 @@ def test_cpu_optimization(recipes, tokenizer, variant, tmp_path):
     assert not torch.equal(initial, worker.actor.actor_module.lm_head.weight)
     assert torch.equal(initial, worker.ref.actor_module.lm_head.weight)
     if variant == 0:
-        assert sampler.step == 2 and sampler.stats
+        assert sampler.step == 2 and sampler.stats == worker.latest_stats
+        if invalid_second:
+            assert all(std == 0 for _, std in sampler.stats.values())
     else:
         assert isinstance(sampler, torch.utils.data.RandomSampler)
 

@@ -30,6 +30,8 @@ data:
   sampler:
     class_path: pkg://marpo.curriculum
     class_name: MACLSampler
+    # Eq. (12) uses valid, unscaled margins. Use training_reward for v0.1.0 checkpoints.
+    statistics_source: raw_margin
     refresh_steps: 100
     frontier_fraction: 0.5
     tau_mu: 1.0

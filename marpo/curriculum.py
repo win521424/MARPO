@@ -33,6 +33,8 @@ class MACLSampler(AbstractCurriculumSampler):
             raise ValueError("frontier_fraction and d_min must be in [0, 1].")
         if min(cfg.tau_mu, cfg.tau_sigma, cfg.epsilon) <= 0 or cfg.lambda_sigma < 0 or cfg.refresh_steps < 1:
             raise ValueError("Invalid MACL scales or refresh interval.")
+        if cfg.statistics_source not in ("raw_margin", "training_reward"):
+            raise ValueError("data.sampler.statistics_source must be raw_margin or training_reward.")
         self.cfg = cfg
         self.batch_size = data_config.train_batch_size
         self.rng = random.Random(data_config.seed)
@@ -66,19 +68,30 @@ class MACLSampler(AbstractCurriculumSampler):
         return len(self.classes)
 
     def update(self, batch):
-        """Use the most recent group for each row, even if verl has rebalanced the batch."""
+        """Cache the latest observed group per row, even after verl rebalances the batch."""
         groups = defaultdict(list)
-        rewards = batch.batch["token_level_scores"].sum(-1).tolist()
         meta = batch.non_tensor_batch
-        for source, info, value in zip(meta["data_source"], meta["extra_info"], rewards, strict=True):
-            groups[self.rows[source, info["index"]]].append(value)
-        for row, values in groups.items():
-            self.stats[row] = (float(np.mean(values)), float(np.std(values, ddof=0)))
+        if self.cfg.statistics_source == "raw_margin":
+            # Invalid rollouts have no margin. A real zero margin is a valid boundary observation.
+            values, keep = meta["margin"], meta["valid"]
+        else:
+            values = batch.batch["token_level_scores"].sum(-1).tolist()
+            keep = [True] * len(values)
+        for source, info, value, include in zip(
+            meta["data_source"], meta["extra_info"], values, keep, strict=True
+        ):
+            if include:
+                groups[self.rows[source, info["index"]]].append(value)
+        # An all-invalid group leaves any previous estimate for that row intact.
+        for row, group in groups.items():
+            self.stats[row] = (float(np.mean(group)), float(np.std(group, ddof=0)))
         self.step += 1
         if self.step % self.cfg.refresh_steps == 0:
             self._refresh()
 
     def _refresh(self):
+        if not self.stats:
+            return
         cfg = self.cfg
         means, stds = zip(*self.stats.values(), strict=True)
         proximity, scores = boundary_scores(
@@ -139,6 +152,7 @@ class MACLSampler(AbstractCurriculumSampler):
             {
                 "step": self.step,
                 "layout": self.layout,
+                "statistics_source": self.cfg.statistics_source,
                 "stats": self.stats,
                 "ranked": self.ranked,
                 "order": self.order,
@@ -152,6 +166,13 @@ class MACLSampler(AbstractCurriculumSampler):
         # Priorities use filtered row positions, which must match the saved data order.
         if state["layout"] != self.layout:
             raise ValueError("MACL checkpoint and dataset disagree on row IDs, order or gold classes.")
+        # v0.1.0 always cached scaled rewards including invalid-response penalties.
+        source = state.get("statistics_source", "training_reward")
+        if source != self.cfg.statistics_source:
+            raise ValueError(
+                f"MACL checkpoint uses {source}. Resume with data.sampler.statistics_source={source} "
+                "or start a new experiment to change the statistics source."
+            )
         self.step = state["step"]
         self.stats = state["stats"]
         self.ranked = state["ranked"]
