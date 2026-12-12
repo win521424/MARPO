@@ -1,6 +1,7 @@
 # Copyright 2024 Bytedance Ltd. and/or its affiliates
 # Copyright 2023-2024 SGLang Team
 # Copyright 2025 ModelBest Inc. and/or its affiliates
+# Modified for MARPO: optional actor-scored rewards and checkpointed curriculum updates.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -973,6 +974,13 @@ class RayPPOTrainer:
 
         self.global_steps = 0
 
+        marpo = None
+        if self.config.get("marpo") is not None:
+            from marpo.reward import MarginReward
+
+            marpo = MarginReward(self.tokenizer, self.actor_rollout_wg, self.config)
+            self.val_reward_fn = marpo.validate
+
         # load checkpoint before doing anything
         self._load_checkpoint()
 
@@ -1094,7 +1102,10 @@ class RayPPOTrainer:
                             reward_tensor = self.rm_wg.compute_rm_score(batch)
                             batch = batch.union(reward_tensor)
 
-                        if self.config.reward_model.launch_reward_fn_async:
+                        if marpo is not None:
+                            reward_tensor, reward_extra_infos_dict = marpo.train(batch)
+                            metrics.update(marpo.metrics(reward_extra_infos_dict))
+                        elif self.config.reward_model.launch_reward_fn_async:
                             future_reward = compute_reward_async.remote(
                                 data=batch, config=self.config, tokenizer=self.tokenizer
                             )
@@ -1221,6 +1232,10 @@ class RayPPOTrainer:
                     if rollout_data_dir:
                         self._log_rollout_data(batch, reward_extra_infos_dict, timing_raw, rollout_data_dir)
 
+                # Save the sampler's statistics for this step alongside the updated policy.
+                if isinstance(self.train_dataloader.sampler, AbstractCurriculumSampler):
+                    self.train_dataloader.sampler.update(batch=batch)
+
                 # validate
                 if (
                     self.val_reward_fn is not None
@@ -1284,10 +1299,6 @@ class RayPPOTrainer:
                 n_gpus = self.resource_pool_manager.get_n_gpus()
                 metrics.update(compute_throughout_metrics(batch=batch, timing_raw=timing_raw, n_gpus=n_gpus))
                 # Note: mismatch metrics (KL, PPL, etc.) are collected at line 1179 after advantage computation
-
-                # this is experimental and may be changed/removed in the future in favor of a general-purpose one
-                if isinstance(self.train_dataloader.sampler, AbstractCurriculumSampler):
-                    self.train_dataloader.sampler.update(batch=batch)
 
                 # TODO: make a canonical logger that supports various backend
                 logger.log(data=metrics, step=self.global_steps)

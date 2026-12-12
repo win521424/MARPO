@@ -1,0 +1,4 @@
+{"language":"en","task":"intent classification","input":"Could you turn off the kitchen lights?","candidates":["smart home","music","travel"],"gold":"smart home"}
+{"language":"en","task":"math","input":"Which is a multiple of 7?\na) 25\nb) 35\nc) 45","candidates":["a","b","c"],"gold":"b"}
+{"language":"zh","task":"新闻分类","input":"本赛季联赛的冠军将在最后一轮揭晓。","candidates":["体育","财经","教育"],"gold":"体育"}
+{"language":"zh","task":"意图分类","input":"明天早上七点叫我起床。","candidates":["查询天气","设置闹钟","播放音乐"],"gold":"设置闹钟"}

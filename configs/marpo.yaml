@@ -1,0 +1,87 @@
+# Shared by the full method and the ablation.
+defaults:
+  - ppo_trainer
+  - _self_
+
+marpo:
+  # Appendix B.2. Use 1.0 for the unscaled margin in Eq. (9).
+  valid_scale: 1.1
+  invalid_reward: -50.0
+  # Number of (trajectory, candidate) pairs per actor RPC.
+  scoring_batch_size: 256
+
+algorithm:
+  adv_estimator: rloo
+  norm_adv_by_std_in_grpo: false
+  use_kl_in_reward: false
+
+data:
+  train_files: data/aqua/train.parquet
+  val_files: data/aqua/validation.parquet
+  max_prompt_length: 1024
+  max_response_length: 1024
+  filter_overlong_prompts: true
+  truncation: error
+  train_batch_size: 32
+  val_batch_size: 128
+  seed: 42
+  # No prefetch. MACL must see the latest completed training step.
+  dataloader_num_workers: 0
+  sampler:
+    class_path: pkg://marpo.curriculum
+    class_name: MACLSampler
+    refresh_steps: 100
+    frontier_fraction: 0.5
+    tau_mu: 1.0
+    tau_sigma: 1.0
+    lambda_sigma: 0.5
+    d_min: 0.1
+    epsilon: 1.0e-8
+
+actor_rollout_ref:
+  model:
+    path: Qwen/Qwen3-4B-Instruct-2507
+    use_remove_padding: true
+    enable_gradient_checkpointing: true
+  actor:
+    strategy: fsdp
+    optim:
+      optimizer: AdamW
+      lr: 1.0e-6
+    ppo_mini_batch_size: 32
+    ppo_micro_batch_size_per_gpu: 4
+    use_kl_loss: true
+    kl_loss_type: low_var_kl
+    kl_loss_coef: 0.02
+    entropy_coeff: 0.01
+  rollout:
+    name: vllm
+    mode: sync
+    tensor_model_parallel_size: 1
+    log_prob_micro_batch_size_per_gpu: 4
+    n: 8
+    temperature: 1.0
+    top_p: 1.0
+    top_k: -1
+    val_kwargs:
+      n: 1
+      do_sample: false
+      temperature: 0.0
+  ref:
+    log_prob_micro_batch_size_per_gpu: 4
+    fsdp_config:
+      param_offload: true
+
+critic:
+  enable: false
+
+trainer:
+  project_name: marpo
+  experiment_name: marpo
+  logger: [console]
+  nnodes: 1
+  n_gpus_per_node: 8
+  total_epochs: 3
+  save_freq: 100
+  test_freq: 100
+  max_actor_ckpt_to_keep: 2

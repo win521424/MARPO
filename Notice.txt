@@ -1,1 +1,9 @@
-Copyright 2023-2024 Bytedance Ltd. and/or its affiliates 
+Copyright 2023-2024 Bytedance Ltd. and/or its affiliates
+
+This repository includes the verl runtime from
+https://github.com/verl-project/verl/tree/d62da4950573d7a4b7ef2362337952e7ab59e78d
+(v0.6.1), distributed under the Apache License, Version 2.0.
+
+The MARPO implementation modifies verl/trainer/ppo/ray_trainer.py to select
+actor-scored margin rewards, report validation accuracy and update curriculum
+statistics before checkpointing. Upstream copyright notices are retained.

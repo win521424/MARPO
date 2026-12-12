@@ -1,0 +1,3 @@
+*.sh text eol=lf
+verl/** linguist-vendored
+verl/trainer/ppo/ray_trainer.py -linguist-vendored

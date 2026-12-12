@@ -1,0 +1,27 @@
+# Local environments and generated files
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+build/
+dist/
+.DS_Store
+.env
+.env.*
+/tmp/
+/data/
+/outputs/
+/multirun/
+/checkpoints/
+/wandb/
+/logs/
+/models/
+*.parquet
+*.safetensors
+*.pt
+*.pth
+*.log
+*.pdf
