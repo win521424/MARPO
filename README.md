@@ -8,14 +8,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/win521424/MARPO/actions/workflows/tests.yml"><img alt="CPU tests" src="https://github.com/win521424/MARPO/actions/workflows/tests.yml/badge.svg?branch=main"></a>
   <a href="pyproject.toml"><img alt="Python 3.10 to 3.12" src="https://img.shields.io/badge/Python-3.10%E2%80%933.12-356890"></a>
   <a href="https://github.com/verl-project/verl/tree/v0.6.1"><img alt="verl 0.6.1" src="https://img.shields.io/badge/verl-0.6.1-106c66"></a>
   <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/License-Apache_2.0-59657d"></a>
 </p>
 
 <p align="center">
-  <a href="#try-it-on-cpu">CPU demo</a> · <a href="#quick-start">Train</a> · <a href="#custom-data">Custom data</a> · <a href="#method">Method</a> · <a href="#evaluation">Evaluate</a> · <a href="README.zh-CN.md">中文</a>
+  <a href="#try-it-on-cpu">CPU demo</a> · <a href="#quick-start">Train</a> · <a href="#custom-data">Custom data</a> · <a href="#method">Method</a> · <a href="#evaluation">Evaluate</a> · <a href="#tests">Tests</a> · <a href="README.zh-CN.md">中文</a>
 </p>
 
 **When two rollouts give the right answer, which reasoning trace should the model reinforce?** A binary reward gives both a 1. In the example above, the first trace gives the gold label a 2.4-point lead in mean log probability. The second gives it just 0.4.
@@ -216,7 +215,7 @@ bash scripts/MARPO.sh trainer.val_only=true trainer.val_before_train=true \
 
 ## Tests
 
-The CPU suite needs no pretrained weights, GPU or network access after installation.
+The [CPU suite](tests/) needs no pretrained weights, GPU or network access after installation. The [GitHub Actions workflow](.github/workflows/tests.yml) lists the full set of checks.
 
 ```bash
 python -m pip install -e '.[test]'
